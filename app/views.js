@@ -1,22 +1,38 @@
-const esc = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const money = n => '$' + Number(n).toFixed(2);
-const percent = d => Math.round((d.was - d.price) / d.was * 100);
-const verdict = d => { const p = percent(d); return p >= 50 ? "Standout — true low" : p >= 35 ? "Strong deal" : p >= 25 ? "Solid deal" : "Modest — check history"; };
-const options = (values, selected, all) => '<option value="">' + esc(all) + '</option>' + values.map(v => '<option value="' + esc(v) + '"' + (v === selected ? ' selected' : '') + '>' + esc(v) + '</option>').join('');
-export function rows(deals, query = "", filters = {}, sort = "discount") {
-  const q = query.trim().toLowerCase();
-  const filtered = deals.filter(d => [d.title,d.store,d.category].some(v => v.toLowerCase().includes(q)) && (!filters.category || d.category === filters.category) && (!filters.store || d.store === filters.store) && percent(d) >= Number(filters.discount || 0));
-  filtered.sort((a,b) => sort === "saving" ? (b.was-b.price)-(a.was-a.price) : sort === "low" ? a.price-b.price : sort === "high" ? b.price-a.price : percent(b)-percent(a));
-  if (!filtered.length) return '<p class="empty">No deals match those filters. Try a broader search.</p>';
-  return filtered.map(d => '<article class="deal-row"><div class="deal-copy"><div class="eyebrow">' + esc(d.category) + ' <span> / </span> ' + esc(d.store) + '</div><h2><a href="#/deal/' + esc(encodeURIComponent(d.id)) + '">' + esc(d.title) + '</a></h2><span class="badge">' + esc(verdict(d)) + '</span></div><div class="price-block"><strong>' + esc(money(d.price)) + '</strong><span>Was <del>' + esc(money(d.was)) + '</del></span></div><div class="saving"><strong>' + esc(percent(d)) + '% off</strong><span>Save ' + esc(money(d.was-d.price)) + '</span></div><a class="arrow" href="#/deal/' + esc(encodeURIComponent(d.id)) + '" aria-label="View ' + esc(d.title) + '">↗</a></article>').join('');
+const escapeHTML = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const money = value => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
+const discount = deal => Math.round((1 - deal.price / deal.was) * 100);
+const verdict = deal => {
+  const percent = discount(deal);
+  return percent >= 50 ? 'Standout - true low' : percent >= 35 ? 'Strong deal' : percent >= 25 ? 'Solid deal' : 'Modest - check history';
+};
+const options = (values, all) => `<option value="">${all}</option>${values.map(value => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`).join('')}`;
+
+export function renderList(root, deals) {
+  const categories = [...new Set(deals.map(deal => deal.category))].sort();
+  const stores = [...new Set(deals.map(deal => deal.store))].sort();
+  root.innerHTML = `<div class="page">
+    <section class="hero"><div><p class="eyebrow">The Friday edit / 2026</p><h1>Good deals.<br><em>Less digging.</em></h1><p class="intro">Find your next worthwhile buy in our collection of ${deals.length} Black Friday offers.</p></div><div class="seal"><strong>${deals.length}</strong><span>Deals<br>to explore</span></div></section>
+    <section class="finder" aria-labelledby="finder-title"><div class="section-heading"><div><p class="eyebrow">The deal finder</p><h2 id="finder-title">Make the list yours.</h2></div><p class="aside">Search, filter, compare.</p></div>
+      <div class="filters"><label class="search">Search<input id="search" type="search" placeholder="Product, store or category"></label><label>Category<select id="category">${options(categories, 'All categories')}</select></label><label>Store<select id="store">${options(stores, 'All stores')}</select></label><label>Minimum discount<select id="minimum"><option value="0">Any discount</option><option value="25">25% or more</option><option value="35">35% or more</option><option value="50">50% or more</option></select></label><label>Sort by<select id="sort"><option value="discount">Biggest discount</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="title">Name: A to Z</option></select></label></div>
+    </section><section class="deals-section"><div class="section-heading list-heading"><h2>The deals</h2><p class="aside">Prices in USD</p></div><div id="deals" aria-live="polite"></div></section>
+    <footer>Deal Hound <span>✳</span> <small>THE FRIDAY EDIT / 2026</small></footer></div>`;
+  const controls = ['search', 'category', 'store', 'minimum', 'sort'].map(id => root.querySelector(`#${id}`));
+  const update = () => {
+    const [search, category, store, minimum, sort] = controls.map(control => control.value);
+    const query = search.trim().toLowerCase();
+    const filtered = deals.filter(deal => (!query || `${deal.title} ${deal.store} ${deal.category}`.toLowerCase().includes(query)) && (!category || deal.category === category) && (!store || deal.store === store) && discount(deal) >= Number(minimum));
+    filtered.sort((a, b) => sort === 'price-low' ? a.price - b.price : sort === 'price-high' ? b.price - a.price : sort === 'title' ? a.title.localeCompare(b.title) : discount(b) - discount(a));
+    root.querySelector('#deals').innerHTML = filtered.length ? filtered.map(deal => `<a class="deal-row" href="#/deal/${encodeURIComponent(deal.id)}"><div class="deal-copy"><p class="eyebrow">${escapeHTML(deal.category)} / ${escapeHTML(deal.store)}</p><h3>${escapeHTML(deal.title)}</h3><span class="verdict">${verdict(deal)}</span></div><div class="row-price"><strong>${money(deal.price)}</strong><span>Was <s>${money(deal.was)}</s></span><b>${discount(deal)}% off · Save ${money(deal.was - deal.price)}</b></div><span class="arrow" aria-hidden="true">↗</span></a>`).join('') : '<p class="empty">No deals match your filters. Try widening your search.</p>';
+  };
+  controls.forEach(control => control.addEventListener(control.tagName === 'INPUT' ? 'input' : 'change', update));
+  update();
 }
-export function list(deals, state = {}) {
-  const f = state.filters || {};
-  const categories = [...new Set(deals.map(d => d.category))].sort();
-  const stores = [...new Set(deals.map(d => d.store))].sort();
-  return '<div class="wrap"><section class="hero"><div><div class="kicker">THE FRIDAY EDIT / 2026</div><h1>Good deals.<br><em>Less digging.</em></h1><p>Find your next worthwhile buy in our collection of 28 Black Friday offers.</p></div><div class="hero-mark" aria-hidden="true">28<span>deals<br>to explore</span></div></section><section class="finder" aria-label="Find deals"><div class="finder-heading"><div><span class="kicker">THE DEAL FINDER</span><h2>Make the list yours.</h2></div><span class="finder-note">Search, filter, compare.</span></div><div class="controls"><label class="search">Search<input id="search" type="search" placeholder="Product, store or category" value="' + esc(state.query || "") + '"></label><label>Category<select id="category">' + options(categories, f.category, "All categories") + '</select></label><label>Store<select id="store">' + options(stores, f.store, "All stores") + '</select></label><label>Minimum discount<select id="discount">' + options(["25","35","50"], f.discount, "Any discount") + '</select></label><label>Sort by<select id="sort"><option value="discount"' + (state.sort === "discount" ? " selected" : "") + '>Biggest discount</option><option value="saving"' + (state.sort === "saving" ? " selected" : "") + '>Biggest saving</option><option value="low"' + (state.sort === "low" ? " selected" : "") + '>Lowest price</option><option value="high"' + (state.sort === "high" ? " selected" : "") + '>Highest price</option></select></label></div></section><div class="results-heading"><h2>The deals</h2><span>Prices in USD</span></div><div id="results">' + rows(deals, state.query, f, state.sort) + '</div></div>';
+
+export function renderDetail(root, deal) {
+  if (!deal) {
+    root.innerHTML = '<div class="page detail-page"><a class="back" href="#/">← All deals</a><h1>Deal not found.</h1></div>';
+    return;
+  }
+  const checked = new Date(deal.checked).toISOString().replace('T', ' ').replace('.000Z', ' UTC');
+  root.innerHTML = `<div class="page detail-page"><a class="back" href="#/">← All deals</a><article class="detail-card"><p class="eyebrow">${escapeHTML(deal.category)} / ${escapeHTML(deal.store)}</p><h1>${escapeHTML(deal.title)}</h1><span class="verdict">${verdict(deal)}</span><div class="detail-price"><strong>${money(deal.price)}</strong><span>Was <s>${money(deal.was)}</s></span><b>${discount(deal)}% off · Save ${money(deal.was - deal.price)}</b></div>${deal.note ? `<p class="note">${escapeHTML(deal.note)}</p>` : ''}<a class="visit" href="${escapeHTML(deal.url)}" target="_blank" rel="noopener noreferrer">Visit ${escapeHTML(deal.store)} ↗</a><div class="metadata"><p>Checked <strong>${escapeHTML(checked)}</strong></p><p>Source <strong>${escapeHTML(deal.source)}</strong></p></div></article></div>`;
 }
-export function deal(d) {
-  return '<div class="wrap detail"><a class="back" href="#/">← All deals</a><div class="detail-card"><div class="eyebrow">' + esc(d.category) + ' / ' + esc(d.store) + '</div><h1>' + esc(d.title) + '</h1><span class="badge">' + esc(verdict(d)) + '</span><div class="detail-prices"><strong>' + esc(money(d.price)) + '</strong><span>Was <del>' + esc(money(d.was)) + '</del></span><b>' + esc(percent(d)) + '% off · Save ' + esc(money(d.was-d.price)) + '</b></div>' + (d.note ? '<p class="note">' + esc(d.note) + '</p>' : '') + '<a class="store-link" href="' + esc(d.url) + '" target="_blank" rel="noopener noreferrer">Visit ' + esc(d.store) + ' ↗</a><div class="metadata"><p>Checked <strong>' + esc(d.checked.replace("T", " ").replace("Z", " UTC")) + '</strong></p><p>Source <strong>' + esc(d.source) + '</strong></p></div></div></div>';
-}
-export function missing() { return '<div class="wrap detail"><div class="detail-card"><div class="kicker">404 / NOT FOUND</div><h1>That deal got away.</h1><p>We couldn’t find the deal you’re looking for.</p><a class="store-link" href="#/">Browse all deals →</a></div></div>'; }
